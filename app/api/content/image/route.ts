@@ -51,6 +51,6 @@ export async function GET(req: NextRequest) {
   if (!image) return NextResponse.json({ error: 'No image' }, { status: 404 });
 
   return new NextResponse(new Uint8Array(image.data), {
-    headers: { 'Content-Type': image.mimeType, 'Cache-Control': 'private, no-store' },
+    headers: { 'Content-Type': image.mimeType, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' },
   });
 }

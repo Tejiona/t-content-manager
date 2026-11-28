@@ -136,6 +136,7 @@ export async function publishPost(postId: string): Promise<{ ok: boolean; error?
   const claimed = await prisma.post.updateMany({
     where: {
       id: postId,
+      externalId: null,
       OR: [
         { status: { in: ['draft', 'scheduled', 'failed'] } },
         { status: 'publishing', updatedAt: { lt: new Date(Date.now() - STALE_PUBLISHING_MS) } },
@@ -153,9 +154,12 @@ export async function publishPost(postId: string): Promise<{ ok: boolean; error?
       throw new Error(`No ${post.platform} access token and page ID saved for this client`);
     }
 
+    const accessToken = decrypt(account.accessToken);
+    if (!accessToken) throw new Error(`Saved ${post.platform} token cannot be decrypted: enter it again`);
+
     const input: PublishInput = {
       text: post.hashtags ? `${post.content}\n\n${post.hashtags}` : post.content,
-      accessToken: decrypt(account.accessToken),
+      accessToken,
       pageId: account.pageId,
       image: post.image ? { data: Buffer.from(post.image.data), mimeType: post.image.mimeType } : null,
     };
@@ -180,7 +184,7 @@ export async function publishPost(postId: string): Promise<{ ok: boolean; error?
 }
 
 // Publie les posts programmés arrivés à échéance (tâche planifiée).
-export async function publishDuePosts(limit = 20) {
+export async function publishDuePosts(limit = 10) {
   const due = await prisma.post.findMany({
     where: {
       status: 'scheduled',

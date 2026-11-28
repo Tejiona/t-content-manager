@@ -136,7 +136,7 @@ Do not write any text, letters, logos or watermarks in the image. Do not depict 
 
   const data = await callGemini(IMAGE_MODEL, apiKey, {
     contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '1:1' } },
+    generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: '1:1' } },
   });
   const part = (data.candidates?.[0]?.content?.parts || []).find((p: any) => p.inlineData?.data);
   if (!part) throw new Error('Gemini returned no image');

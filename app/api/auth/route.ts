@@ -7,7 +7,7 @@ export async function POST(req: NextRequest) {
   try {
     await ensureAdmin();
     const { email, password } = await req.json();
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
       return NextResponse.json({ error: 'Email and password required' }, { status: 400 });
     }
 
