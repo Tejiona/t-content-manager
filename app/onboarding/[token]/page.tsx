@@ -18,6 +18,7 @@ const T: Record<string, Record<Lang, string>> = {
   city: { fr: 'Ville', en: 'City' },
   username: { fr: 'Nom d\'utilisateur / URL du profil', en: 'Username / Profile URL' },
   pageId: { fr: 'ID de page (Facebook/Instagram Business)', en: 'Page ID (Facebook/Instagram Business)' },
+  orgId: { fr: 'ID de l\'organisation LinkedIn', en: 'LinkedIn organization ID' },
   accessToken: { fr: 'Token d\'accès (si disponible)', en: 'Access token (if available)' },
   accessNote: { fr: 'Si vous ne disposez pas de tokens, notre équipe vous contactera pour configurer l\'accès.', en: 'If you don\'t have tokens, our team will contact you to set up access.' },
   submit: { fr: 'Envoyer la configuration', en: 'Submit configuration' },
@@ -244,9 +245,9 @@ export default function OnboardingPage() {
                   <input style={inputStyle} value={socialForms[p.key]?.accountName || ''} onChange={e => setSocialForms(prev => ({ ...prev, [p.key]: { ...prev[p.key], accountName: e.target.value } }))} placeholder={`@${p.key === 'x' ? 'username' : 'votre.compte'}`} />
                 </div>
 
-                {(p.key === 'facebook' || p.key === 'instagram') && (
+                {(p.key === 'facebook' || p.key === 'instagram' || p.key === 'linkedin') && (
                   <div style={{ marginBottom: 12 }}>
-                    <label style={labelStyle}>{t('pageId')}</label>
+                    <label style={labelStyle}>{p.key === 'linkedin' ? t('orgId') : t('pageId')}</label>
                     <input style={inputStyle} value={socialForms[p.key]?.pageId || ''} onChange={e => setSocialForms(prev => ({ ...prev, [p.key]: { ...prev[p.key], pageId: e.target.value } }))} />
                   </div>
                 )}

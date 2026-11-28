@@ -187,6 +187,9 @@ export default function DashboardPage() {
   const [emojis, setEmojis] = useState('oui, modérément');
   const [extra, setExtra] = useState('');
   const [generated, setGenerated] = useState<Record<string, any> | null>(null);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [busyPost, setBusyPost] = useState<string | null>(null);
+  const [social, setSocial] = useState<Record<string, { pageId: string; accessToken: string }>>({});
   const [generating, setGenerating] = useState(false);
 
   // Calendar state
@@ -258,6 +261,7 @@ export default function DashboardPage() {
       const data = await res.json();
       if (data.error) { toast(data.error, true); return; }
       setGenerated(data.generated);
+      setSavedIds((data.saved || []).map((p: Post) => p.id));
       if (data.saved) { fetchPosts(); toast(lang === 'fr' ? `${data.saved.length} brouillons sauvegardés` : `${data.saved.length} drafts saved`); }
       else toast(lang === 'fr' ? 'Contenu généré !' : 'Content generated!');
     } catch (e: any) { toast(e.message, true); }
@@ -271,7 +275,14 @@ export default function DashboardPage() {
     const body = editingClient ? { id: editingClient.id, ...clientForm } : clientForm;
     try {
       const res = await fetch('/api/clients', { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      if (res.ok) { fetchClients(); fetchActivities(); setClientModal(false); toast(lang === 'fr' ? 'Client enregistré' : 'Client saved'); }
+      if (res.ok) {
+        const clientId = editingClient ? editingClient.id : (await res.json()).id;
+        for (const [platform, values] of Object.entries(social)) {
+          if (!values.pageId && !values.accessToken) continue;
+          const saved = await fetch('/api/clients/social', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId, platform, ...values }) });
+          if (!saved.ok) toast(lang === 'fr' ? `Connexion ${platform} non enregistrée` : `${platform} connection not saved`, true);
+        }
+        setSocial({}); fetchClients(); fetchActivities(); setClientModal(false); toast(lang === 'fr' ? 'Client enregistré' : 'Client saved'); }
       else { const d = await res.json(); toast(d.error, true); }
     } catch (e: any) { toast(e.message, true); }
   };
@@ -279,19 +290,41 @@ export default function DashboardPage() {
   // ── Schedule posts ──
   const handleSchedule = async () => {
     if (!schedDate) { toast(lang === 'fr' ? 'Choisissez une date' : 'Choose a date', true); return; }
-    if (!generated) return;
-    const dt = `${schedDate}T${schedTime}:00`;
+    if (!savedIds.length) { toast(lang === 'fr' ? 'Choisissez un client puis générez à nouveau' : 'Select a client, then generate again', true); return; }
+    const scheduledAt = new Date(`${schedDate}T${schedTime}:00`).toISOString();
     let count = 0;
-    for (const [platform, content] of Object.entries(generated)) {
-      await fetch('/api/content', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId: createClient || undefined, topic, platforms: [platform], tone, language: postLang, emojis, extra, saveAsDraft: true }),
-      });
-      count++;
+    for (const id of savedIds) {
+      const res = await fetch('/api/content', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, status: 'scheduled', scheduledAt }) });
+      if (res.ok) count++;
     }
     fetchPosts(); setScheduleModal(false);
     toast(lang === 'fr' ? `${count} posts programmés` : `${count} posts scheduled`);
+  };
+
+  // ── Publier maintenant (Facebook / LinkedIn) ──
+  const handlePublish = async (post: Post) => {
+    const ask = lang === 'fr' ? `Publier maintenant sur ${post.platform} pour ${post.client?.name} ?` : `Publish now on ${post.platform} for ${post.client?.name}?`;
+    if (!window.confirm(ask)) return;
+    setBusyPost(post.id);
+    try {
+      const res = await fetch('/api/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: post.id }) });
+      const data = await res.json();
+      if (data.ok) toast(lang === 'fr' ? 'Publié !' : 'Published!');
+      else toast(data.error || 'Error', true);
+    } catch (e: any) { toast(e.message, true); }
+    finally { setBusyPost(null); fetchPosts(); fetchActivities(); }
+  };
+
+  // ── Visuel IA (forfait Growth) ──
+  const handleImage = async (post: Post) => {
+    setBusyPost(post.id);
+    try {
+      const res = await fetch('/api/content/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ postId: post.id }) });
+      const data = await res.json();
+      if (data.success) toast(lang === 'fr' ? 'Visuel créé' : 'Visual created');
+      else toast(data.error || 'Error', true);
+    } catch (e: any) { toast(e.message, true); }
+    finally { setBusyPost(null); fetchPosts(); }
   };
 
   // ── Generate report ──
@@ -607,6 +640,7 @@ export default function DashboardPage() {
                     <option value="draft">{t('lib.drafts', lang)}</option>
                     <option value="scheduled">{t('status.scheduled', lang)}</option>
                     <option value="published">{t('status.published', lang)}</option>
+                    <option value="failed">{lang === 'fr' ? 'Échecs' : 'Failed'}</option>
                   </select>
                   <select style={{ ...S.select, width: 'auto', padding: '6px 10px', fontSize: 12 }} value={libClientFilter} onChange={e => setLibClientFilter(e.target.value)}>
                     <option value="all">{t('lib.allClients', lang)}</option>
@@ -637,11 +671,13 @@ export default function DashboardPage() {
                           <i className={PLATFORM_ICONS[p.platform]} style={{ color: PLATFORM_COLORS[p.platform], fontSize: 18 }} />
                         </td>
                         <td style={{ padding: '12px 14px', borderBottom: '1px solid rgba(51,65,85,0.4)', maxWidth: 300, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 13 }}>
+                          {p.image && <img src={`/api/content/image?postId=${p.id}&v=${encodeURIComponent(p.image.createdAt)}`} alt="" style={{ height: 36, width: 36, borderRadius: 4, marginRight: 8, verticalAlign: 'middle', objectFit: 'cover' }} />}
                           {p.content?.substring(0, 80)}...
+                          {p.status === 'failed' && p.errorMsg && <div style={{ color: 'var(--danger)', fontSize: 11, whiteSpace: 'normal' }}>{p.errorMsg}</div>}
                         </td>
                         <td style={{ padding: '12px 14px', borderBottom: '1px solid rgba(51,65,85,0.4)', fontSize: 13 }}>{p.client?.name || '—'}</td>
                         <td style={{ padding: '12px 14px', borderBottom: '1px solid rgba(51,65,85,0.4)' }}>
-                          <span style={S.badge(p.status)}>{t(`status.${p.status}`, lang)}</span>
+                          <span style={S.badge(p.status)}>{p.status === 'failed' ? (lang === 'fr' ? 'Échec' : 'Failed') : p.status === 'publishing' ? (lang === 'fr' ? 'Envoi…' : 'Sending…') : t(`status.${p.status}`, lang)}</span>
                         </td>
                         <td style={{ padding: '12px 14px', borderBottom: '1px solid rgba(51,65,85,0.4)', fontSize: 12, color: 'var(--muted)' }}>
                           {new Date(p.scheduledAt || p.createdAt).toLocaleDateString()}
@@ -650,7 +686,17 @@ export default function DashboardPage() {
                           <button style={S.btn('outline', 'sm')} onClick={() => { navigator.clipboard.writeText(p.content + (p.hashtags ? '\n\n' + p.hashtags : '')); toast(t('common.copied', lang)); }}>
                             <i className="fas fa-copy" />
                           </button>
-                          {p.status === 'draft' && (
+                          {p.client?.plan === 'growth' && p.status !== 'published' && (
+                            <button style={{ ...S.btn('outline', 'sm'), marginLeft: 4 }} disabled={busyPost === p.id} title={lang === 'fr' ? 'Créer un visuel IA' : 'Create AI visual'} onClick={() => handleImage(p)}>
+                              <i className="fas fa-image" />
+                            </button>
+                          )}
+                          {['facebook', 'linkedin'].includes(p.platform) && ['draft', 'scheduled', 'failed'].includes(p.status) && (
+                            <button style={{ ...S.btn('primary', 'sm'), marginLeft: 4 }} disabled={busyPost === p.id} title={lang === 'fr' ? 'Publier maintenant' : 'Publish now'} onClick={() => handlePublish(p)}>
+                              <i className="fas fa-paper-plane" />
+                            </button>
+                          )}
+                          {p.status === 'draft' && !['facebook', 'linkedin'].includes(p.platform) && (
                             <button style={{ ...S.btn('success', 'sm'), marginLeft: 4 }} onClick={async () => { await fetch('/api/content', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: p.id, status: 'published' }) }); fetchPosts(); toast(t('status.published', lang)); }}>
                               <i className="fas fa-check" />
                             </button>
@@ -673,7 +719,7 @@ export default function DashboardPage() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
                 {clients.map((c: Client) => (
                   <div key={c.id} style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: 20, cursor: 'pointer' }}
-                    onClick={() => { setEditingClient(c); setClientForm({ name: c.name, email: c.email, industry: c.industry || '', city: c.city || '', brandDescription: c.brandDescription || '', tone: c.tone || 'professionnel', keywords: c.keywords || '', plan: c.plan || 'starter' }); setClientModal(true); }}>
+                    onClick={() => { setSocial({}); setEditingClient(c); setClientForm({ name: c.name, email: c.email, industry: c.industry || '', city: c.city || '', brandDescription: c.brandDescription || '', tone: c.tone || 'professionnel', keywords: c.keywords || '', plan: c.plan || 'starter' }); setClientModal(true); }}>
                     <h3 style={{ fontSize: 16, marginBottom: 4 }}>{c.name}</h3>
                     <div style={{ fontSize: 12, color: 'var(--accent)', marginBottom: 8 }}>{c.industry || '—'} &middot; {c.city || '—'}</div>
                     <div style={{ display: 'flex', gap: 16, fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
@@ -690,7 +736,7 @@ export default function DashboardPage() {
                 ))}
 
                 <div style={{ border: '2px dashed var(--border)', borderRadius: 12, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: 'var(--muted)', minHeight: 120, cursor: 'pointer', padding: 20 }}
-                  onClick={() => { setEditingClient(null); setClientForm({ name: '', email: '', industry: '', city: '', brandDescription: '', tone: 'professionnel', keywords: '', plan: 'starter' }); setClientModal(true); }}>
+                  onClick={() => { setSocial({}); setEditingClient(null); setClientForm({ name: '', email: '', industry: '', city: '', brandDescription: '', tone: 'professionnel', keywords: '', plan: 'starter' }); setClientModal(true); }}>
                   <i className="fas fa-plus" style={{ fontSize: 24 }} />
                   <span>{t('clients.add', lang)}</span>
                 </div>
@@ -862,6 +908,23 @@ export default function DashboardPage() {
                 <label style={S.label}>{t('clients.keywords', lang)}</label>
                 <input style={S.input} value={clientForm.keywords} onChange={e => setClientForm(prev => ({ ...prev, keywords: e.target.value }))} placeholder="#bio #local #artisanal" />
               </div>
+              {['facebook', 'linkedin'].map(platform => {
+                const connected = editingClient?.socialAccounts?.some((sa: any) => sa.platform === platform && sa.connected);
+                const values = social[platform] || { pageId: '', accessToken: '' };
+                const update = (patch: Partial<typeof values>) => setSocial(prev => ({ ...prev, [platform]: { ...values, ...patch } }));
+                return (
+                  <div key={platform} style={{ marginBottom: 16 }}>
+                    <label style={S.label}>
+                      <i className={PLATFORM_ICONS[platform]} style={{ color: PLATFORM_COLORS[platform] }} /> {platform === 'facebook' ? 'Facebook' : 'LinkedIn'}
+                      {connected ? (lang === 'fr' ? ' : connecté (laisser vide pour conserver)' : ': connected (leave empty to keep)') : ''}
+                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                      <input style={S.input} value={values.pageId} onChange={e => update({ pageId: e.target.value })} placeholder={platform === 'facebook' ? (lang === 'fr' ? 'ID de la Page' : 'Page ID') : (lang === 'fr' ? 'ID de l\'organisation' : 'Organization ID')} />
+                      <input style={S.input} type="password" autoComplete="off" value={values.accessToken} onChange={e => update({ accessToken: e.target.value })} placeholder={lang === 'fr' ? 'Jeton d\'accès' : 'Access token'} />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
             <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <button style={S.btn('outline')} onClick={() => setClientModal(false)}>{t('common.cancel', lang)}</button>

@@ -1,14 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { verifyPassword, createToken, setSessionCookie, clearSessionCookie, getSession, ensureAdmin } from '@/lib/auth';
+import { verifyPassword, createToken, setSessionCookie, clearSessionCookie, getSession, ensureAdmin, passwordVersion, FORBIDDEN_PASSWORDS } from '@/lib/auth';
 
 // POST /api/auth — login
 export async function POST(req: NextRequest) {
   try {
     await ensureAdmin();
     const { email, password } = await req.json();
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
       return NextResponse.json({ error: 'Email and password required' }, { status: 400 });
+    }
+
+    if (FORBIDDEN_PASSWORDS.includes(password)) {
+      return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
 
     const admin = await prisma.admin.findUnique({ where: { email } });
@@ -21,6 +25,7 @@ export async function POST(req: NextRequest) {
       email: admin.email,
       role: admin.role,
       lang: admin.lang,
+      pv: passwordVersion(admin.password),
     });
 
     const res = NextResponse.json({
@@ -30,7 +35,8 @@ export async function POST(req: NextRequest) {
     res.cookies.set(setSessionCookie(token));
     return res;
   } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    console.error('[Auth] login failed:', e.message);
+    return NextResponse.json({ error: 'Login failed' }, { status: 500 });
   }
 }
 

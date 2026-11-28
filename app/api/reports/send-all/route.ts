@@ -1,23 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
+import { isCronRequest } from '@/lib/cron';
 import { sendReportEmail, notifyN8n } from '@/lib/email';
 import { subWeeks, subMonths, format } from 'date-fns';
 import { fr, enUS } from 'date-fns/locale';
 
 // POST /api/reports/send-all — send pending auto reports for all clients
-// Can be triggered by Vercel Cron or n8n
-export async function POST(req: NextRequest) {
-  // Allow cron trigger with secret OR admin session
-  const authHeader = req.headers.get('authorization');
-  const cronSecret = process.env.CRON_SECRET;
-  const isCron = cronSecret && authHeader === `Bearer ${cronSecret}`;
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
-  if (!isCron) {
+// Vercel Cron appelle en GET (CRON_SECRET obligatoire) ; le tableau de bord ou un outil externe en POST.
+export async function GET(req: NextRequest) {
+  if (!isCronRequest(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  return sendAll();
+}
+
+export async function POST(req: NextRequest) {
+  if (!isCronRequest(req)) {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  return sendAll();
+}
 
+async function sendAll() {
   const clients = await prisma.client.findMany({
     where: { planStatus: 'active' },
   });

@@ -43,6 +43,9 @@ export async function POST(req: NextRequest) {
 
   const client = await prisma.client.findUnique({ where: { onboardingToken: token } });
   if (!client) return NextResponse.json({ error: 'Invalid token' }, { status: 404 });
+  if (client.onboardingDone) {
+    return NextResponse.json({ error: 'Onboarding already completed. Contact solutions@tejiona.com to update it.' }, { status: 409 });
+  }
 
   // Update client profile
   await prisma.client.update({
@@ -65,8 +68,10 @@ export async function POST(req: NextRequest) {
 
       const updateData: any = {
         accountName: account.accountName || null,
-        pageId: account.pageId || null,
-        connected: !!(account.accessToken || account.accountName),
+        ...(account.pageId ? { pageId: String(account.pageId).trim() } : {}),
+        connected: ['facebook', 'linkedin'].includes(account.platform)
+          ? !!(account.accessToken && account.pageId)
+          : !!(account.accessToken || account.accountName),
       };
 
       // Encrypt sensitive tokens
