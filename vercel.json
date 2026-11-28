@@ -3,6 +3,10 @@
     {
       "path": "/api/reports/send-all",
       "schedule": "0 8 * * 1"
+    },
+    {
+      "path": "/api/cron/publish",
+      "schedule": "0 13 * * *"
     }
   ]
 }

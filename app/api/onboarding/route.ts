@@ -65,8 +65,10 @@ export async function POST(req: NextRequest) {
 
       const updateData: any = {
         accountName: account.accountName || null,
-        pageId: account.pageId || null,
-        connected: !!(account.accessToken || account.accountName),
+        ...(account.pageId ? { pageId: String(account.pageId).trim() } : {}),
+        connected: ['facebook', 'linkedin'].includes(account.platform)
+          ? !!(account.accessToken && account.pageId)
+          : !!(account.accessToken || account.accountName),
       };
 
       // Encrypt sensitive tokens

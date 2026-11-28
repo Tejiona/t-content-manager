@@ -77,18 +77,31 @@ model Post {
   content     String    @db.Text
   hashtags    String?
   imageUrl    String?
-  status      String    @default("draft") // draft | scheduled | published | failed
+  status      String    @default("draft") // draft | scheduled | publishing | published | failed
   scheduledAt DateTime?
   publishedAt DateTime?
   errorMsg    String?
+  externalId  String?   // identifiant du post sur Facebook / LinkedIn
   performance Json?     // { likes, comments, shares, reach, impressions }
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  image  PostImage?
 
   @@index([clientId, status])
   @@index([scheduledAt])
+}
+
+// ─── AI visuals ───
+model PostImage {
+  id        String   @id @default(cuid())
+  postId    String   @unique
+  data      Bytes
+  mimeType  String
+  createdAt DateTime @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
 }
 
 // ─── Performance reports ───

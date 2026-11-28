@@ -92,7 +92,7 @@ export async function GET(req: NextRequest) {
 
   const posts = await prisma.post.findMany({
     where,
-    include: { client: { select: { name: true, email: true } } },
+    include: { client: { select: { name: true, email: true, plan: true } }, image: { select: { id: true, createdAt: true } } },
     orderBy: { createdAt: 'desc' },
     take: limit,
   });

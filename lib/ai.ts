@@ -1,4 +1,30 @@
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+const TEXT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || 'gemini-nano-banana-2.1';
+
+async function callGemini(model: string, apiKey: string, body: unknown): Promise<any> {
+  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (data.error) throw new Error(data.error.message);
+  return data;
+}
+
+async function generateJson(apiKey: string, prompt: string): Promise<any> {
+  const data = await callGemini(TEXT_MODEL, apiKey, {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json' },
+  });
+  const raw = (data.candidates?.[0]?.content?.parts || [])
+    .filter((p: any) => p.text && !p.thought)
+    .map((p: any) => p.text)
+    .join('');
+  const cleaned = raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+  if (!cleaned) throw new Error('Gemini returned no content');
+  return JSON.parse(cleaned);
+}
 
 interface GenerateOptions {
   topic: string;
@@ -59,22 +85,7 @@ ${platforms.map(p => `"${p}": {"text": "post content", "hashtags": "#tag1 #tag2 
 
 For each platform, adapt the style, length, and format. Use relevant hashtags. For X, stay under 280 characters (text + hashtags).`;
 
-  const response = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.9 },
-    }),
-  });
-
-  const data = await response.json();
-  if (data.error) throw new Error(data.error.message);
-
-  const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  const cleaned = raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-
-  return JSON.parse(cleaned);
+  return generateJson(apiKey, prompt);
 }
 
 // Generate content ideas for a week
@@ -103,20 +114,31 @@ Return ONLY valid JSON array:
 
 Distribute across platforms (instagram, facebook, linkedin, x). Vary content types (tips, behind-the-scenes, promotions, engagement questions, industry news).`;
 
-  const response = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.8 },
-    }),
+  return generateJson(apiKey, prompt);
+}
+
+// Visuel d'un post (forfait Growth). Image carrée, sans texte incrusté.
+export async function generateImage(options: {
+  topic: string;
+  text: string;
+  company: string;
+  industry?: string;
+}): Promise<{ data: Buffer; mimeType: string }> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('GEMINI_API_KEY not configured');
+
+  const prompt = `Create one photorealistic, professional square image to illustrate this social media post.
+Company: ${options.company}
+Industry: ${options.industry || 'N/A'}
+Topic: ${options.topic}
+Post: ${options.text.slice(0, 600)}
+Do not write any text, letters, logos or watermarks in the image. Do not depict real, identifiable people.`;
+
+  const data = await callGemini(IMAGE_MODEL, apiKey, {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '1:1' } },
   });
-
-  const data = await response.json();
-  if (data.error) throw new Error(data.error.message);
-
-  const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  const cleaned = raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-
-  return JSON.parse(cleaned);
+  const part = (data.candidates?.[0]?.content?.parts || []).find((p: any) => p.inlineData?.data);
+  if (!part) throw new Error('Gemini returned no image');
+  return { data: Buffer.from(part.inlineData.data, 'base64'), mimeType: part.inlineData.mimeType || 'image/png' };
 }
